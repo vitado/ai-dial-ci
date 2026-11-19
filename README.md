@@ -1313,7 +1313,7 @@ Inputs:
 | `retention-days`           | number  | `90`                         | Retention of the `sca-report` artifact                                                |
 | `runs-on`                  | string  | `["ubuntu-24.04"]`           | JSON list of runner labels. The runner needs docker for the image scan                |
 
-Gradle projects: Temurin 11, 17, 21 and 25 are installed, and for every scanned ref the engine (`sca java`) picks the newest of them that the Gradle of the ref's wrapper can run on. A repository that needs a specific Gradle JVM declares it in `gradle/gradle-daemon-jvm.properties`. A ref without a parseable wrapper Gradle version fails with that reason.
+Gradle projects: Temurin 11, 17, 21 and 25 are installed, and for every scanned ref the lockfile step of the engine picks the newest of them that the Gradle of the ref's wrapper can run on. A repository that needs a specific Gradle JVM declares it in `gradle/gradle-daemon-jvm.properties`. A ref without a parseable wrapper Gradle version fails with that reason.
 
 To keep paths that are not shipped (tests, examples) out of the scan, list them in `trivy.yaml` in the repository root:
 

@@ -182,7 +182,7 @@ jobs:
           else
             echo "java=false" >> "$GITHUB_OUTPUT"
           fi
-      # All JDKs of the set once; the last one listed is the default. setup-java exports JAVA_HOME_<major>_<arch> of each
+      # All JDKs of the set once, exposed as JAVA_HOME_<major>_<arch>; the lockfile action of the engine picks the one for the checkout
       - name: Install JDKs
         id: jdks
         if: ${{ steps.stack.outputs.java == 'true' }}
@@ -201,52 +201,6 @@ jobs:
         with:
           build-scan-publish: false
           add-job-summary: on-failure
-      # The JDK that runs Gradle is a fact of the checkout (its wrapper Gradle version): `sca java` of the engine picks it
-      # from the installed set. The engine ref is the one of the `uses:` below (bump them together); its sources are
-      # fetched here because the checkout of a second repository would have to live inside the scanned workspace
-      - name: Choose the JDK
-        id: java
-        if: ${{ steps.stack.outputs.java == 'true' }}
-        env:
-          SCA_ENGINE_REF: v0.9.0-rc.3
-        run: |
-          engine="$RUNNER_TEMP/sca-engine"
-          mkdir -p "$engine"
-          curl -fsSL --retry 3 "https://github.com/epam/ai-dial-sec-sca/archive/refs/tags/${SCA_ENGINE_REF}.tar.gz" | tar -xz -C "$engine" --strip-components=1
-          rc=0
-          out=$(PYTHONPATH="$engine/src" python3 -P -m sca java . 2>"$RUNNER_TEMP/sca-java.err") || rc=$?
-          if [ "$rc" -ne 0 ]; then
-            reason=$(printf '%s' "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("reason",""))' 2>/dev/null || true)
-            [ -n "$reason" ] || reason=$(head -c 300 "$RUNNER_TEMP/sca-java.err")
-            reason=$(printf '%s' "$reason" | tr -d '\r\n')
-            echo "::error::sca java failed (exit $rc): $reason"
-            echo "reason=$reason" >> "$GITHUB_OUTPUT"
-            exit 1
-          fi
-          read -r java gradle < <(printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["java"], d["gradle"])')
-          # the runner architecture decides the suffix of the variable (X64 or ARM64)
-          envs=
-          for v in 11 17 21 25; do
-            for arch in X64 ARM64; do
-              name="JAVA_HOME_${v}_${arch}"
-              if [ -n "${!name:-}" ]; then envs="${envs:+$envs,}$name"; fi
-            done
-          done
-          for arch in X64 ARM64; do
-            name="JAVA_HOME_${java}_${arch}"
-            if [ -n "${!name:-}" ]; then home="${!name}"; fi
-          done
-          if [ -z "${home:-}" ]; then
-            echo "::error::JDK $java is not installed"
-            echo "reason=JDK $java is not installed" >> "$GITHUB_OUTPUT"
-            exit 1
-          fi
-          echo "JAVA_HOME=$home" >> "$GITHUB_ENV"
-          echo "$home/bin" >> "$GITHUB_PATH"
-          # makes the other JDKs of the set known to Gradle toolchains; the toolchain auto-download stays as it is
-          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
-          echo "org.gradle.java.installations.fromEnv=$envs" >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
-          echo "Gradle $gradle runs on JDK $java"
       - name: Generate Gradle lockfiles
         id: lockfiles
         if: ${{ steps.stack.outputs.java == 'true' }}
@@ -267,20 +221,15 @@ jobs:
           CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
           JDKS_OUTCOME: ${{ steps.jdks.outcome }}
           GRADLE_OUTCOME: ${{ steps.gradle.outcome }}
-          JAVA_OUTCOME: ${{ steps.java.outcome }}
-          JAVA_REASON: ${{ steps.java.outputs.reason }}
           LOCKFILES_OUTCOME: ${{ steps.lockfiles.outcome }}
         run: |
           reason=
-          for step in "trivy db restore:$DB_OUTCOME" "targets download:$TARGETS_OUTCOME" "checkout:$CHECKOUT_OUTCOME" "jdk install:$JDKS_OUTCOME" "gradle setup:$GRADLE_OUTCOME" "java selection:$JAVA_OUTCOME" "lockfile generation:$LOCKFILES_OUTCOME"; do
+          for step in "trivy db restore:$DB_OUTCOME" "targets download:$TARGETS_OUTCOME" "checkout:$CHECKOUT_OUTCOME" "jdk install:$JDKS_OUTCOME" "gradle setup:$GRADLE_OUTCOME" "lockfile generation:$LOCKFILES_OUTCOME"; do
             outcome="${step#*:}"
             if [ "$outcome" != "success" ] && [ "$outcome" != "skipped" ]; then
               reason="${step%%:*} $outcome"
               if [ "${step%%:*}" = "trivy db restore" ]; then
                 reason="$reason (trivy-db job: $DB_JOB_RESULT)"
-              fi
-              if [ "${step%%:*}" = "java selection" ] && [ -n "$JAVA_REASON" ]; then
-                reason="$reason: $JAVA_REASON"
               fi
               break
             fi
